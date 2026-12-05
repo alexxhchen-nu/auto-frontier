@@ -1,0 +1,32 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / build
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Pytest / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# DualMemory runtime artifacts & private blind sets
+artifacts/
+*.sqlite3
+*.jsonl
+private_eval/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
