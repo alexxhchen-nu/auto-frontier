@@ -1,11 +1,11 @@
-"""End-to-end verification probe for Colab L4 single-round execution & auto-teardown.
+"""End-to-end verification probe for Colab L4 single-round execution & session-isolated teardown.
 
 Usage (Windows PowerShell):
   1. Dry-run smoke check (0 GPU cost, <1s):
      python scripts/verify_colab_l4.py --dry-run
 
-  2. Live Colab L4 verification (requires prior budget confirmation & `colab auth login`):
-     python scripts/verify_colab_l4.py --live --gpu L4 --estimated-cost 0.15 --budget 2.00
+  2. Live Colab L4 verification (session-isolated via `-s af-gate4`, preserves other sessions):
+     python scripts/verify_colab_l4.py --live --gpu L4 --session-name af-gate4 --estimated-cost 0.15 --budget 2.00
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from auto_frontier.runners.colab_runner import ColabRunner
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Verify Auto-Frontier Colab GPU single-round runner and auto-teardown."
+        description="Verify Auto-Frontier Colab GPU single-round runner and isolated teardown."
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
@@ -30,9 +30,19 @@ def parse_args() -> argparse.Namespace:
     mode.add_argument(
         "--live",
         action="store_true",
-        help="Allocate real Colab GPU via google-colab-cli, run 1 probe, and verify teardown.",
+        help="Allocate isolated Colab GPU via google-colab-cli, run 1 probe, and verify teardown.",
     )
     parser.add_argument("--gpu", default="L4", help="Target GPU accelerator (default: L4).")
+    parser.add_argument(
+        "--session-name",
+        default="af-gate4",
+        help="Isolated colab-cli session name so unrelated sessions are untouched (default: af-gate4).",
+    )
+    parser.add_argument(
+        "--config",
+        default=None,
+        help="Optional isolated colab-cli state JSON path.",
+    )
     parser.add_argument(
         "--estimated-cost",
         type=float,
@@ -54,10 +64,16 @@ def main() -> int:
         estimated_cost_usd=args.estimated_cost,
         remaining_budget_usd=args.budget,
         accelerator=args.gpu,
+        session_name=args.session_name,
+        config_path=args.config,
         dry_run=args.dry_run,
     )
 
-    payload = {"probe": "auto-frontier-stage1-gate4", "expected_gpu": args.gpu}
+    payload = {
+        "probe": "auto-frontier-stage1-gate4",
+        "expected_gpu": args.gpu,
+        "session_name": args.session_name,
+    }
     with runner as active:
         result = active.run_single_round(payload)
 

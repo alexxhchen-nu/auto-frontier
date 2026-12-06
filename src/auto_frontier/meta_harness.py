@@ -14,10 +14,12 @@ from auto_frontier.search_controller import SearchController
 class HarnessConfig:
     max_rounds: int = 15
     max_budget_usd: float = 5.0
+    baseline_public_score: float = 0.0
+    non_regression_ratchet: bool = True
 
 
 class MetaHarness:
-    """Outer self-evolution loop enforcing regression gating and four stop rules."""
+    """Outer self-evolution loop enforcing GUARD non-regression ratchet and four stop rules."""
 
     def __init__(
         self,
@@ -27,6 +29,7 @@ class MetaHarness:
         memory: DualMemory,
         apply_patch_fn: Callable[[str], None],
         rollback_fn: Callable[[], None],
+        commit_accepted_fn: Callable[[CandidatePatch, float], None] | None = None,
     ) -> None:
         self.config = config
         self.search = search
@@ -34,8 +37,12 @@ class MetaHarness:
         self.memory = memory
         self.apply_patch_fn = apply_patch_fn
         self.rollback_fn = rollback_fn
+        self.commit_accepted_fn = commit_accepted_fn
 
         self.spent_usd: float = 0.0
+        self.best_public_score: float = config.baseline_public_score
+        self.best_node_id: str = "root"
+        self.rounds_completed: int = 0
         self._last_diff_hash: str | None = None
 
     @staticmethod
@@ -76,11 +83,43 @@ class MetaHarness:
             if self.spent_usd > self.config.max_budget_usd:
                 return StopReason.BUDGET_EXCEEDED
 
-            self.apply_patch_fn(patch.unified_diff)
+            try:
+                self.apply_patch_fn(patch.unified_diff)
+            except Exception as exc:
+                self.rollback_fn()
+                self.search.update_reward(patch.node_id, 0.0)
+                self.memory.record_turn(
+                    round_idx=round_idx,
+                    node_id=patch.node_id,
+                    hypothesis=patch.hypothesis,
+                    public_score=0.0,
+                    regression_passed=False,
+                    cost_usd=patch.cost_usd,
+                    feedback_summary=f"Patch apply failed: {exc}",
+                )
+                self.rounds_completed = round_idx + 1
+                continue
+
             result = self.verifier.verify()
 
-            if not result.regression_passed:
+            rejected_by_guard = "Rejected by blind generalization guard." in result.feedback_summary
+            improved = (
+                result.regression_passed
+                and not rejected_by_guard
+                and result.public_score > self.best_public_score
+            )
+
+            if not result.regression_passed or (self.config.non_regression_ratchet and not improved):
                 self.rollback_fn()
+                feedback = result.feedback_summary
+                if result.regression_passed and not improved and not rejected_by_guard:
+                    feedback += f" | GUARD ratchet rollback (best={self.best_public_score:.4f})."
+            else:
+                self.best_public_score = result.public_score
+                self.best_node_id = patch.node_id
+                feedback = result.feedback_summary + " | Promoted as new GUARD baseline."
+                if self.commit_accepted_fn is not None:
+                    self.commit_accepted_fn(patch, result.public_score)
 
             self.search.update_reward(patch.node_id, result.public_score)
             self.memory.record_turn(
@@ -90,8 +129,9 @@ class MetaHarness:
                 public_score=result.public_score,
                 regression_passed=result.regression_passed,
                 cost_usd=patch.cost_usd,
-                feedback_summary=result.feedback_summary,
+                feedback_summary=feedback,
             )
+            self.rounds_completed = round_idx + 1
 
             if result.passed_target:
                 return StopReason.VERIFIER_PASSED
