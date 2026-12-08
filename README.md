@@ -97,7 +97,7 @@ mise x -- python scripts/run_benchmark.py --mode dry-heuristic
 
 # 2. 在线自主科研循环（读取 GEMINI_API_KEY 或同步的 secrets.toml）
 #    Live autonomous research loop (reads GEMINI_API_KEY or synced secrets.toml)
-mise x -- python scripts/run_benchmark.py --mode gemini --max-rounds 5 --target-score 0.945
+mise x -- python scripts/run_benchmark.py --mode gemini --max-rounds 5 --target-score 0.88
 
 # 3. 隔离的远程 Colab L4 单轮运行验证 · Isolated remote Colab L4 single-round runner verification
 mise x -- python scripts/verify_colab_l4.py --live --gpu L4 --session-name af-gate4
