@@ -185,3 +185,18 @@ def test_gemini_proposer_mocked_http_and_benchmark_dry_run(tmp_path: Path) -> No
     assert report["stop_reason"] == "verifier_passed"
     assert report["final_public_score"] >= 0.88
     assert report["public_private_gap"] <= 0.05
+
+
+def test_parametric_proposer_runs_real_search_without_api() -> None:
+    repo_root = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [sys.executable, str(repo_root / "scripts/run_benchmark.py"), "--mode", "param-search",
+         "--max-rounds", "30", "--target-score", "0.96", "--seed", "0"],
+        capture_output=True, text=True, check=True,
+    )
+    report = json.loads(proc.stdout)
+    assert report["stop_reason"] == "verifier_passed"
+    assert report["rounds_executed"] > 1
+    assert report["final_public_score"] >= 0.96
+    assert report["public_private_gap"] <= 0.05
+    assert report["total_spent_usd"] == 0.0

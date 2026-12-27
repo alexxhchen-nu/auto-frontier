@@ -95,6 +95,10 @@ mise x -- python -m pytest -v
 # 1. 离线确定性基准检查（0 API 成本）· Offline deterministic benchmark check (0 API cost)
 mise x -- python scripts/run_benchmark.py --mode dry-heuristic
 
+# 1b. 离线参数搜索（UCB1 + 新颖性筛选驱动真实搜索，0 API 成本）
+#     Offline parametric search (real UCB1 + novelty-gated search, 0 API cost)
+mise x -- python scripts/run_benchmark.py --mode param-search --max-rounds 30 --target-score 0.96
+
 # 2. 在线自主科研循环（读取 GEMINI_API_KEY 或同步的 secrets.toml）
 #    Live autonomous research loop (reads GEMINI_API_KEY or synced secrets.toml)
 mise x -- python scripts/run_benchmark.py --mode gemini --max-rounds 5 --target-score 0.88

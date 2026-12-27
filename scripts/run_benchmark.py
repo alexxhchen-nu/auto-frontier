@@ -2,6 +2,7 @@
 
 Modes:
   - `--mode dry-heuristic`: Offline deterministic proposer sequence (0 API cost, CI-safe)
+  - `--mode param-search`: Offline UCB1-driven parametric mutation search (0 API cost)
   - `--mode gemini`: Live autonomous research loop powered by `GeminiProposer`
 """
 
@@ -26,7 +27,7 @@ from auto_frontier.contracts import CandidatePatch
 from auto_frontier.dual_memory import DualMemory
 from auto_frontier.git_workspace import GitWorkspaceManager
 from auto_frontier.meta_harness import HarnessConfig, MetaHarness
-from auto_frontier.proposer import GeminiProposer
+from auto_frontier.param_proposer import ParametricProposer
 from auto_frontier.search_controller import SearchController
 
 
@@ -131,6 +132,7 @@ def run_experiment(
     target_score: float = 0.88,
     model: str = "gemini-3.1-flash-lite",
     output_dir: Path | None = None,
+    seed: int = 0,
 ) -> dict[str, Any]:
     bench_src = REPO_ROOT / "benchmarks/spectral_denoise"
     sys.path.insert(0, str(bench_src))
@@ -183,7 +185,11 @@ def run_experiment(
 
     if mode == "dry-heuristic":
         proposer = _make_heuristic_proposer(ws_mgr)
+    elif mode == "param-search":
+        proposer = ParametricProposer(ws_mgr, seed=seed)
     elif mode == "gemini":
+        from auto_frontier.proposer import GeminiProposer
+
         task_brief = (bench_src / "protocol.md").read_text(encoding="utf-8")
         proposer = GeminiProposer(workspace=ws_mgr, task_brief=task_brief, model=model)
     else:
@@ -216,7 +222,7 @@ def run_experiment(
     summary = {
         "benchmark": "spectral_denoise",
         "mode": mode,
-        "model": model if mode == "gemini" else "deterministic-heuristic",
+        "model": model if mode == "gemini" else mode,
         "stop_reason": str(stop_reason),
         "rounds_executed": harness.rounds_completed,
         "baseline_public_score": round(baseline_pub, 4),
@@ -238,12 +244,13 @@ def run_experiment(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Auto-Frontier spectral_denoise benchmark.")
-    parser.add_argument("--mode", choices=["dry-heuristic", "gemini"], default="dry-heuristic")
+    parser.add_argument("--mode", choices=["dry-heuristic", "param-search", "gemini"], default="dry-heuristic")
     parser.add_argument("--max-rounds", type=int, default=5)
     parser.add_argument("--budget", type=float, default=0.50)
     parser.add_argument("--target-score", type=float, default=0.88)
     parser.add_argument("--model", default="gemini-3.1-flash-lite")
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
     report = run_experiment(
@@ -253,6 +260,7 @@ def main() -> int:
         target_score=args.target_score,
         model=args.model,
         output_dir=Path(args.output_dir) if args.output_dir else None,
+        seed=args.seed,
     )
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0

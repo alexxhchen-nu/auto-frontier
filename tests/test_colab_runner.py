@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -63,10 +64,10 @@ def test_single_round_l4_session_isolated_and_guaranteed_teardown() -> None:
     assert not runner.connected
     assert runner.teardown_called
     assert any(
-        cmd[:8] == ["colab", "--config", "/tmp/af_session.json", "run", "--gpu", "L4", "-s", "af-exp-01"]
+        cmd[:8] == ["colab", "--config", str(Path("/tmp/af_session.json")), "run", "--gpu", "L4", "-s", "af-exp-01"]
         for cmd in calls
     )
-    assert calls[-1] == ["colab", "--config", "/tmp/af_session.json", "stop", "-s", "af-exp-01"]
+    assert calls[-1] == ["colab", "--config", str(Path("/tmp/af_session.json")), "stop", "-s", "af-exp-01"]
 
 
 def test_teardown_still_runs_isolated_stop_when_remote_round_fails() -> None:
