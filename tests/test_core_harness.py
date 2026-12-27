@@ -200,3 +200,17 @@ def test_parametric_proposer_runs_real_search_without_api() -> None:
     assert report["final_public_score"] >= 0.96
     assert report["public_private_gap"] <= 0.05
     assert report["total_spent_usd"] == 0.0
+
+
+def test_expanded_param_space_breaks_sg_ceiling() -> None:
+    """Fourier low-pass family lets the search pass 0.975 (old SG-only space plateaued at ~0.972)."""
+    repo_root = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [sys.executable, str(repo_root / "scripts/run_benchmark.py"), "--mode", "param-search",
+         "--max-rounds", "60", "--target-score", "0.975", "--seed", "0"],
+        capture_output=True, text=True, check=True,
+    )
+    report = json.loads(proc.stdout)
+    assert report["stop_reason"] == "verifier_passed"
+    assert report["final_public_score"] >= 0.975
+    assert report["public_private_gap"] <= 0.05

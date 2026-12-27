@@ -97,7 +97,7 @@ mise x -- python scripts/run_benchmark.py --mode dry-heuristic
 
 # 1b. 离线参数搜索（UCB1 + 新颖性筛选驱动真实搜索，0 API 成本）
 #     Offline parametric search (real UCB1 + novelty-gated search, 0 API cost)
-mise x -- python scripts/run_benchmark.py --mode param-search --max-rounds 30 --target-score 0.96
+mise x -- python scripts/run_benchmark.py --mode param-search --max-rounds 60 --target-score 0.975
 
 # 1c. 每轮评测放到隔离的 Colab L4 会话（colab-sim 为本地模拟，0 成本）
 #     Per-round scoring on an isolated Colab L4 session (colab-sim = local simulation, 0 cost)
