@@ -7,7 +7,11 @@ from typing import Callable
 from auto_frontier.blind_verifier import BlindVerifier
 from auto_frontier.contracts import CandidatePatch, ProposerFn, StopReason
 from auto_frontier.dual_memory import DualMemory
-from auto_frontier.runners.colab_runner import BudgetDeniedError, ColabExecutionError
+from auto_frontier.runners.colab_runner import (
+    BudgetDeniedError,
+    ColabExecutionError,
+    ColabUnavailableError,
+)
 from auto_frontier.search_controller import SearchController
 
 
@@ -106,6 +110,10 @@ class MetaHarness:
             except BudgetDeniedError:
                 self.rollback_fn()
                 return StopReason.BUDGET_EXCEEDED
+            except ColabUnavailableError:
+                # Allocation refused: retrying every round would just fail the same way.
+                self.rollback_fn()
+                return StopReason.REMOTE_UNAVAILABLE
             except ColabExecutionError as exc:
                 self.rollback_fn()
                 self.search.update_reward(patch.node_id, 0.0)

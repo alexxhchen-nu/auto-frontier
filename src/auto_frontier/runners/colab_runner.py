@@ -21,6 +21,10 @@ class ColabExecutionError(RuntimeError):
     """Raised when the remote Colab execution or CLI invocation fails."""
 
 
+class ColabUnavailableError(ColabExecutionError):
+    """Raised when Colab refuses to allocate the accelerator (e.g. HTTP 503, ToS not accepted)."""
+
+
 def _default_cmd_runner(cmd: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
@@ -157,6 +161,11 @@ class ColabRunner(AbstractContextManager["ColabRunner"]):
 
         combined_output = f"{proc.stdout}\n{proc.stderr}".strip()
         if proc.returncode != 0:
+            if "HTTP 503" in combined_output or "Terms of Servic" in combined_output:
+                raise ColabUnavailableError(
+                    f"Colab could not allocate {self.accelerator} for `{self.session_name}`:\n"
+                    f"{combined_output[:800]}"
+                )
             raise ColabExecutionError(
                 f"`colab run --gpu {self.accelerator} -s {self.session_name}` "
                 f"failed (exit {proc.returncode}):\n{combined_output[:800]}"

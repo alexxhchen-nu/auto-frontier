@@ -61,3 +61,35 @@ def test_harness_stops_on_colab_budget() -> None:
     rep = _run("--eval-backend", "colab-sim", "--colab-budget", "0.30", "--colab-cost-per-round", "0.15")
     assert rep["stop_reason"] == "budget_exceeded"
     assert rep["colab"]["spent_usd"] <= 0.30
+
+
+def test_allocation_refusal_is_free_and_stops_harness(tmp_path: Path) -> None:
+    from auto_frontier.blind_verifier import BlindVerifier
+    from auto_frontier.contracts import CandidatePatch, StopReason
+    from auto_frontier.dual_memory import DualMemory
+    from auto_frontier.meta_harness import HarnessConfig, MetaHarness
+    from auto_frontier.search_controller import SearchController
+
+    def refuse(cmd: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
+        if "run" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "[colab] Backend returned HTTP 503 while allocating L4.")
+        return subprocess.CompletedProcess(cmd, 0, "Stopped.", "")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "solver.py").write_text((BENCH / "solver.py").read_text(encoding="utf-8"), encoding="utf-8")
+    (ws / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    ev = ColabRemoteEvaluator(BENCH, budget_usd=1.0, cost_per_round_usd=0.15, cmd_runner=refuse)
+    harness = MetaHarness(
+        HarnessConfig(max_rounds=5, max_budget_usd=1.0),
+        SearchController(),
+        BlindVerifier(ws, ev.public_eval_fn, ev.private_eval_fn),
+        DualMemory(tmp_path / "t", ws),
+        apply_patch_fn=lambda _: None,
+        rollback_fn=lambda: None,
+    )
+    seq = iter(range(100))
+    reason = harness.run(lambda ctx, p: CandidatePatch(f"n{next(seq)}", p, "h", f"d{next(seq)}", {f"t{next(seq)}"}))
+    assert reason == StopReason.REMOTE_UNAVAILABLE
+    assert ev.remote_calls == 1
+    assert ev.spent_usd == 0.0

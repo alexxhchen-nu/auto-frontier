@@ -106,11 +106,12 @@ class ColabRemoteEvaluator:
             cmd_runner=self.cmd_runner,
         )
         self.remote_calls += 1
-        self.spent_usd += self.cost_per_round_usd
         with runner as active:
             res: dict[str, Any] = active.run_single_round(
                 {}, custom_code=build_remote_eval_script(self.evaluator_src, solver_src)
             )
+        # Only charge rounds where a runtime actually executed (allocation refusals are free).
+        self.spent_usd += self.cost_per_round_usd
         if res.get("status") != "ok" or "public" not in res:
             raise ColabExecutionError(f"Malformed remote eval result: {res}")
         self.last_gpu = res.get("gpu")

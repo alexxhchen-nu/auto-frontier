@@ -13,6 +13,7 @@ class StopReason(StrEnum):
     MAX_ROUNDS_REACHED = "max_rounds_reached"
     CONSECUTIVE_IDENTICAL_DIFFS = "identical_diffs"
     BUDGET_EXCEEDED = "budget_exceeded"
+    REMOTE_UNAVAILABLE = "remote_unavailable"
 
 
 @dataclass(slots=True)
