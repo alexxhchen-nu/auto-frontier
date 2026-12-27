@@ -7,6 +7,7 @@ from typing import Callable
 from auto_frontier.blind_verifier import BlindVerifier
 from auto_frontier.contracts import CandidatePatch, ProposerFn, StopReason
 from auto_frontier.dual_memory import DualMemory
+from auto_frontier.runners.colab_runner import BudgetDeniedError, ColabExecutionError
 from auto_frontier.search_controller import SearchController
 
 
@@ -100,7 +101,25 @@ class MetaHarness:
                 self.rounds_completed = round_idx + 1
                 continue
 
-            result = self.verifier.verify()
+            try:
+                result = self.verifier.verify()
+            except BudgetDeniedError:
+                self.rollback_fn()
+                return StopReason.BUDGET_EXCEEDED
+            except ColabExecutionError as exc:
+                self.rollback_fn()
+                self.search.update_reward(patch.node_id, 0.0)
+                self.memory.record_turn(
+                    round_idx=round_idx,
+                    node_id=patch.node_id,
+                    hypothesis=patch.hypothesis,
+                    public_score=0.0,
+                    regression_passed=False,
+                    cost_usd=patch.cost_usd,
+                    feedback_summary=f"Remote evaluation failed: {str(exc)[:300]}",
+                )
+                self.rounds_completed = round_idx + 1
+                continue
 
             rejected_by_guard = "Rejected by blind generalization guard." in result.feedback_summary
             improved = (

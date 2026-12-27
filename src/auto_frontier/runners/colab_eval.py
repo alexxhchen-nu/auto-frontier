@@ -1,0 +1,125 @@
+"""Offload per-round benchmark evaluation to an isolated Colab GPU session.
+
+Each harness round opens a fresh `ColabRunner` (budget pre-check -> run -> guaranteed
+teardown), ships the locked evaluator + candidate solver as a self-contained script,
+and returns public/private scores in ONE remote call. Scores are cached by solver hash
+so `BlindVerifier`'s public and private eval callbacks share that single call.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+from auto_frontier.runners.colab_runner import (
+    RESULT_PREFIX,
+    ColabExecutionError,
+    ColabRunner,
+    CommandRunner,
+)
+
+
+def local_sim_cmd_runner(cmd: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
+    """Simulate `colab run/stop/sessions` by executing the script with the local Python.
+
+    Lets the full remote-eval path (script build, marker parsing, teardown) be tested
+    with zero GPU cost and no Colab auth.
+    """
+    if "run" in cmd:
+        script = cmd[-1]
+        return subprocess.run(
+            [sys.executable, script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout_sec,
+            check=False,
+        )
+    return subprocess.CompletedProcess(cmd, 0, "Stopped.", "")
+
+
+def build_remote_eval_script(evaluator_src: str, solver_src: str) -> str:
+    return (
+        "import json, pathlib, subprocess, sys, tempfile\n"
+        "d = pathlib.Path(tempfile.mkdtemp(prefix='af_remote_'))\n"
+        f"(d / 'evaluator.py').write_text({evaluator_src!r}, encoding='utf-8')\n"
+        f"(d / 'solver.py').write_text({solver_src!r}, encoding='utf-8')\n"
+        "sys.path.insert(0, str(d))\n"
+        "import evaluator\n"
+        "try:\n"
+        "    gpu = subprocess.check_output(['nvidia-smi', '--query-gpu=name', '--format=csv,noheader'], text=True).strip()\n"
+        "except Exception:\n"
+        "    gpu = 'none'\n"
+        "res = {'status': 'ok', 'gpu': gpu,\n"
+        "       'public': evaluator.evaluate_public(d), 'private': evaluator.evaluate_private(d)}\n"
+        f"print({RESULT_PREFIX!r} + json.dumps(res))\n"
+    )
+
+
+class ColabRemoteEvaluator:
+    """Budget-tracked remote evaluator producing `public_eval_fn` / `private_eval_fn`."""
+
+    def __init__(
+        self,
+        benchmark_dir: Path,
+        budget_usd: float,
+        cost_per_round_usd: float = 0.15,
+        accelerator: str = "L4",
+        session_prefix: str = "af-eval",
+        config_path: Path | str | None = None,
+        cmd_runner: CommandRunner | None = None,
+        runner_factory: Callable[..., ColabRunner] = ColabRunner,
+    ) -> None:
+        self.evaluator_src = (Path(benchmark_dir) / "evaluator.py").read_text(encoding="utf-8")
+        self.budget_usd = budget_usd
+        self.cost_per_round_usd = cost_per_round_usd
+        self.accelerator = accelerator
+        self.session_prefix = session_prefix
+        self.config_path = config_path
+        self.cmd_runner = cmd_runner
+        self.runner_factory = runner_factory
+        self.spent_usd = 0.0
+        self.remote_calls = 0
+        self.last_gpu: str | None = None
+        self._cache: dict[str, tuple[float, float]] = {}
+
+    @property
+    def remaining_usd(self) -> float:
+        return max(0.0, self.budget_usd - self.spent_usd)
+
+    def _scores(self, workspace_dir: Path) -> tuple[float, float]:
+        solver_src = (Path(workspace_dir) / "solver.py").read_text(encoding="utf-8")
+        key = hashlib.sha256(solver_src.encode("utf-8")).hexdigest()
+        if key in self._cache:
+            return self._cache[key]
+
+        # Raises BudgetDeniedError before any allocation if the round is unaffordable.
+        runner = self.runner_factory(
+            estimated_cost_usd=self.cost_per_round_usd,
+            remaining_budget_usd=self.remaining_usd,
+            accelerator=self.accelerator,
+            session_name=f"{self.session_prefix}-{self.remote_calls + 1:03d}",
+            config_path=self.config_path,
+            cmd_runner=self.cmd_runner,
+        )
+        self.remote_calls += 1
+        self.spent_usd += self.cost_per_round_usd
+        with runner as active:
+            res: dict[str, Any] = active.run_single_round(
+                {}, custom_code=build_remote_eval_script(self.evaluator_src, solver_src)
+            )
+        if res.get("status") != "ok" or "public" not in res:
+            raise ColabExecutionError(f"Malformed remote eval result: {res}")
+        self.last_gpu = res.get("gpu")
+        scores = (float(res["public"]), float(res["private"]))
+        self._cache[key] = scores
+        return scores
+
+    def public_eval_fn(self, workspace_dir: Path) -> float:
+        return self._scores(workspace_dir)[0]
+
+    def private_eval_fn(self, workspace_dir: Path) -> float:
+        return self._scores(workspace_dir)[1]

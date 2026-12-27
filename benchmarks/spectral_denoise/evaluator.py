@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import ast
-import importlib.util
 import math
 import random
+import types
 from pathlib import Path
 
 ALLOWED_IMPORTS = {
@@ -40,11 +40,12 @@ def validate_solver_ast(solver_path: Path) -> None:
 def load_denoise_fn(workspace_dir: Path):
     solver_path = workspace_dir / "solver.py"
     validate_solver_ast(solver_path)
-    spec = importlib.util.spec_from_file_location("candidate_solver", solver_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load {solver_path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Compile straight from source: importlib's mtime/size-validated .pyc cache can
+    # serve a stale candidate when solver.py is rewritten within the same second.
+    module = types.ModuleType("candidate_solver")
+    module.__file__ = str(solver_path)
+    code = compile(solver_path.read_text(encoding="utf-8"), str(solver_path), "exec")
+    exec(code, module.__dict__)
     if not hasattr(module, "denoise_signal"):
         raise AttributeError("solver.py must define `denoise_signal(y: list[float]) -> list[float]`.")
     return module.denoise_signal

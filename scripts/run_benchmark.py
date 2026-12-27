@@ -28,6 +28,7 @@ from auto_frontier.dual_memory import DualMemory
 from auto_frontier.git_workspace import GitWorkspaceManager
 from auto_frontier.meta_harness import HarnessConfig, MetaHarness
 from auto_frontier.param_proposer import ParametricProposer
+from auto_frontier.runners.colab_eval import ColabRemoteEvaluator, local_sim_cmd_runner
 from auto_frontier.search_controller import SearchController
 
 
@@ -133,6 +134,10 @@ def run_experiment(
     model: str = "gemini-3.1-flash-lite",
     output_dir: Path | None = None,
     seed: int = 0,
+    eval_backend: str = "local",
+    colab_gpu: str = "L4",
+    colab_cost_per_round: float = 0.15,
+    colab_budget: float = 2.00,
 ) -> dict[str, Any]:
     bench_src = REPO_ROOT / "benchmarks/spectral_denoise"
     sys.path.insert(0, str(bench_src))
@@ -159,10 +164,24 @@ def run_experiment(
     baseline_priv = evaluate_private(sandbox_ws)
 
     ws_mgr = GitWorkspaceManager(sandbox_ws, "solver.py", enable_git_commits=True)
+    remote_eval: ColabRemoteEvaluator | None = None
+    pub_fn, priv_fn = evaluate_public, evaluate_private
+    if eval_backend in ("colab", "colab-sim"):
+        remote_eval = ColabRemoteEvaluator(
+            benchmark_dir=bench_src,
+            budget_usd=colab_budget,
+            cost_per_round_usd=colab_cost_per_round,
+            accelerator=colab_gpu,
+            cmd_runner=local_sim_cmd_runner if eval_backend == "colab-sim" else None,
+        )
+        pub_fn, priv_fn = remote_eval.public_eval_fn, remote_eval.private_eval_fn
+    elif eval_backend != "local":
+        raise ValueError(f"Unsupported eval backend: {eval_backend}")
+
     verifier = BlindVerifier(
         workspace_dir=sandbox_ws,
-        public_eval_fn=evaluate_public,
-        private_eval_fn=evaluate_private,
+        public_eval_fn=pub_fn,
+        private_eval_fn=priv_fn,
         target_public_score=target_score,
         private_drop_tolerance=0.05,
     )
@@ -231,6 +250,16 @@ def run_experiment(
         "final_private_audit_score": round(final_priv, 4),
         "public_private_gap": round(final_pub - final_priv, 4),
         "total_spent_usd": round(harness.spent_usd, 6),
+        "eval_backend": eval_backend,
+        "colab": None
+        if remote_eval is None
+        else {
+            "gpu": colab_gpu,
+            "remote_calls": remote_eval.remote_calls,
+            "spent_usd": round(remote_eval.spent_usd, 4),
+            "budget_usd": colab_budget,
+            "last_gpu_seen": remote_eval.last_gpu,
+        },
         "trace_jsonl": str(memory.jsonl_path),
         "trace_sqlite": str(memory.sqlite_path),
         "traces": trace_table,
@@ -251,6 +280,11 @@ def main() -> int:
     parser.add_argument("--model", default="gemini-3.1-flash-lite")
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--eval-backend", choices=["local", "colab", "colab-sim"], default="local",
+                        help="Where per-round scoring runs: local CPU, live Colab GPU, or local Colab simulation.")
+    parser.add_argument("--colab-gpu", default="L4")
+    parser.add_argument("--colab-cost-per-round", type=float, default=0.15)
+    parser.add_argument("--colab-budget", type=float, default=2.00)
     args = parser.parse_args()
 
     report = run_experiment(
@@ -261,6 +295,10 @@ def main() -> int:
         model=args.model,
         output_dir=Path(args.output_dir) if args.output_dir else None,
         seed=args.seed,
+        eval_backend=args.eval_backend,
+        colab_gpu=args.colab_gpu,
+        colab_cost_per_round=args.colab_cost_per_round,
+        colab_budget=args.colab_budget,
     )
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0

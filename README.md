@@ -99,6 +99,11 @@ mise x -- python scripts/run_benchmark.py --mode dry-heuristic
 #     Offline parametric search (real UCB1 + novelty-gated search, 0 API cost)
 mise x -- python scripts/run_benchmark.py --mode param-search --max-rounds 30 --target-score 0.96
 
+# 1c. 每轮评测放到隔离的 Colab L4 会话（colab-sim 为本地模拟，0 成本）
+#     Per-round scoring on an isolated Colab L4 session (colab-sim = local simulation, 0 cost)
+mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab-sim
+mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab --colab-gpu L4 --colab-cost-per-round 0.15 --colab-budget 2.00
+
 # 2. 在线自主科研循环（读取 GEMINI_API_KEY 或同步的 secrets.toml）
 #    Live autonomous research loop (reads GEMINI_API_KEY or synced secrets.toml)
 mise x -- python scripts/run_benchmark.py --mode gemini --max-rounds 5 --target-score 0.88
