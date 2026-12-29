@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --extra dev
+
+      - name: Test suite (offline, 0 API / GPU cost)
+        run: uv run pytest
+
+      - name: Benchmark smoke runs
+        shell: bash
+        run: |
+          uv run python scripts/run_benchmark.py --mode param-search --max-rounds 60 --target-score 0.975 --seed 0 > spectral.json
+          uv run python scripts/run_benchmark.py --benchmark step_recovery --mode param-search --max-rounds 60 --target-score 0.94 --seed 0 > step.json
+          uv run python - <<'PY'
+          import json
+          for name in ("spectral.json", "step.json"):
+              r = json.load(open(name, encoding="utf-8"))
+              print(f"{r['benchmark']}: {r['stop_reason']} in {r['rounds_executed']} rounds, "
+                    f"public={r['final_public_score']} private={r['final_private_audit_score']} gap={r['public_private_gap']}")
+              assert r["stop_reason"] == "verifier_passed", name
+          PY

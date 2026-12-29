@@ -6,6 +6,10 @@
 </div>
 
 <p align="center">
+  <a href="https://github.com/alexxhchen-nu/auto-frontier/actions/workflows/ci.yml"><img src="https://github.com/alexxhchen-nu/auto-frontier/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+<p align="center">
   <a href="#what-it-is">它⁠是⁠什⁠么</a>&nbsp;·
   <a href="#architecture">核⁠心⁠架⁠构</a>&nbsp;·
   <a href="#benchmark">基⁠准⁠测⁠试</a>&nbsp;·
