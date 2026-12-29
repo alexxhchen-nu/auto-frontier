@@ -8,6 +8,7 @@ The SearchController still drives parent selection (UCB1) and novelty rejection
 
 from __future__ import annotations
 
+import ast
 import random
 from typing import Any
 
@@ -205,10 +206,12 @@ class ParametricProposer:
         seed: int = 0,
         initial_params: dict[str, Any] | None = None,
         max_mutations: int = 2,
+        exploit_prob: float = 0.7,
     ) -> None:
         self.workspace = workspace
         self.rng = random.Random(seed)
         self.max_mutations = max_mutations
+        self.exploit_prob = exploit_prob
         self.node_params: dict[str, dict[str, Any]] = {
             "root": dict(initial_params or DEFAULT_PARAMS)
         }
@@ -228,10 +231,26 @@ class ParametricProposer:
                 return cand
         return cand
 
+    def _accepted_params(self) -> dict[str, Any] | None:
+        first = self.workspace.accepted_source.splitlines()[0] if self.workspace.accepted_source else ""
+        marker = "Auto-Frontier parametric candidate: "
+        if marker not in first:
+            return None
+        try:
+            parsed = ast.literal_eval(first.split(marker, 1)[1].rstrip('"').strip())
+        except (ValueError, SyntaxError):
+            return None
+        return {**DEFAULT_PARAMS, **parsed} if isinstance(parsed, dict) else None
+
     def __call__(self, context_window: list[dict[str, Any]], parent_node: str) -> CandidatePatch:
         self._seq += 1
         node_id = f"param_{self._seq:03d}"
         base = self.node_params.get(parent_node, self.node_params["root"])
+        accepted = self._accepted_params()
+        if accepted is not None and self.rng.random() < self.exploit_prob:
+            # Exploit: hill-climb from the GUARD-accepted incumbent. Scores cluster near the
+            # top, so UCB1's exploration term otherwise keeps expanding weak parents.
+            base = accepted
         params = self._mutate(base)
         self.node_params[node_id] = params
         diff = self.workspace.register_candidate_source(render_solver(params))
