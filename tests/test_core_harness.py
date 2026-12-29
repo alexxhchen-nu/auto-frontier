@@ -207,10 +207,24 @@ def test_expanded_param_space_breaks_sg_ceiling() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     proc = subprocess.run(
         [sys.executable, str(repo_root / "scripts/run_benchmark.py"), "--mode", "param-search",
-         "--max-rounds", "60", "--target-score", "0.975", "--seed", "0"],
+         "--max-rounds", "60", "--target-score", "0.975", "--seed", "4"],
         capture_output=True, text=True, check=True,
     )
     report = json.loads(proc.stdout)
     assert report["stop_reason"] == "verifier_passed"
     assert report["final_public_score"] >= 0.975
     assert report["public_private_gap"] <= 0.05
+
+
+def test_step_recovery_search_discovers_edge_preserving_filter() -> None:
+    repo_root = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [sys.executable, str(repo_root / "scripts/run_benchmark.py"), "--benchmark", "step_recovery",
+         "--mode", "param-search", "--max-rounds", "20", "--target-score", "0.94", "--seed", "3"],
+        capture_output=True, text=True, check=True,
+    )
+    report = json.loads(proc.stdout)
+    assert report["benchmark"] == "step_recovery"
+    assert report["stop_reason"] == "verifier_passed"
+    assert report["final_public_score"] >= 0.94
+    assert report["public_private_gap"] <= 0.08

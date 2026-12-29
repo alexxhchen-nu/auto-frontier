@@ -1,4 +1,4 @@
-"""Run the pre-registered `spectral_denoise` benchmark end-to-end through Auto-Frontier.
+"""Run a pre-registered benchmark (`spectral_denoise` or `step_recovery`) end-to-end through Auto-Frontier.
 
 Modes:
   - `--mode dry-heuristic`: Offline deterministic proposer sequence (0 API cost, CI-safe)
@@ -126,6 +126,13 @@ def _make_heuristic_proposer(ws_mgr: GitWorkspaceManager):
     return _propose
 
 
+BENCHMARKS: dict[str, dict[str, float]] = {
+    # Pre-registered per-benchmark generalization tolerance (see each protocol.md).
+    "spectral_denoise": {"private_drop_tolerance": 0.05},
+    "step_recovery": {"private_drop_tolerance": 0.08},
+}
+
+
 def run_experiment(
     mode: str,
     max_rounds: int = 5,
@@ -138,8 +145,12 @@ def run_experiment(
     colab_gpu: str = "L4",
     colab_cost_per_round: float = 0.15,
     colab_budget: float = 2.00,
+    benchmark: str = "spectral_denoise",
 ) -> dict[str, Any]:
-    bench_src = REPO_ROOT / "benchmarks/spectral_denoise"
+    if benchmark not in BENCHMARKS:
+        raise ValueError(f"Unknown benchmark: {benchmark}")
+    bench_src = REPO_ROOT / "benchmarks" / benchmark
+    sys.modules.pop("evaluator", None)
     sys.path.insert(0, str(bench_src))
     from evaluator import evaluate_private, evaluate_public  # type: ignore
 
@@ -183,7 +194,7 @@ def run_experiment(
         public_eval_fn=pub_fn,
         private_eval_fn=priv_fn,
         target_public_score=target_score,
-        private_drop_tolerance=0.05,
+        private_drop_tolerance=BENCHMARKS[benchmark]["private_drop_tolerance"],
     )
     memory = DualMemory(storage_dir=work_root / "traces", repo_dir=sandbox_ws, window_size=6)
     search = SearchController(exploration_c=1.414, novelty_max_similarity=0.80, max_rejection_retries=3)
@@ -239,7 +250,7 @@ def run_experiment(
     ]
 
     summary = {
-        "benchmark": "spectral_denoise",
+        "benchmark": benchmark,
         "mode": mode,
         "model": model if mode == "gemini" else mode,
         "stop_reason": str(stop_reason),
@@ -272,7 +283,8 @@ def run_experiment(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Auto-Frontier spectral_denoise benchmark.")
+    parser = argparse.ArgumentParser(description="Run an Auto-Frontier benchmark.")
+    parser.add_argument("--benchmark", choices=sorted(BENCHMARKS), default="spectral_denoise")
     parser.add_argument("--mode", choices=["dry-heuristic", "param-search", "gemini"], default="dry-heuristic")
     parser.add_argument("--max-rounds", type=int, default=5)
     parser.add_argument("--budget", type=float, default=0.50)
@@ -299,6 +311,7 @@ def main() -> int:
         colab_gpu=args.colab_gpu,
         colab_cost_per_round=args.colab_cost_per_round,
         colab_budget=args.colab_budget,
+        benchmark=args.benchmark,
     )
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
