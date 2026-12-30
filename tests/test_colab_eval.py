@@ -93,3 +93,38 @@ def test_allocation_refusal_is_free_and_stops_harness(tmp_path: Path) -> None:
     assert reason == StopReason.REMOTE_UNAVAILABLE
     assert ev.remote_calls == 1
     assert ev.spent_usd == 0.0
+
+
+def test_transient_failure_is_retried_and_logged() -> None:
+    calls = {"run": 0}
+
+    def flaky(cmd: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
+        if "run" in cmd:
+            calls["run"] += 1
+            if calls["run"] == 1:
+                return subprocess.CompletedProcess(cmd, 1, "", "[colab] websocket closed unexpectedly")
+            return local_sim_cmd_runner(cmd, timeout_sec)
+        return subprocess.CompletedProcess(cmd, 0, "Stopped.", "")
+
+    sleeps: list[float] = []
+    ev = ColabRemoteEvaluator(BENCH, budget_usd=1.0, cost_per_round_usd=0.1, cmd_runner=flaky,
+                              sleep_fn=sleeps.append)
+    assert ev.public_eval_fn(BENCH) > 0
+    assert calls["run"] == 2 and ev.retries_used == 1 and sleeps == [5.0]
+    assert "websocket closed" in ev.error_log[0]
+    assert ev.spent_usd == pytest.approx(0.1)  # only the successful attempt is charged
+
+
+def test_retries_exhausted_raises() -> None:
+    from auto_frontier.runners.colab_runner import ColabExecutionError
+
+    def always_fail(cmd: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
+        if "run" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "[colab] kernel died")
+        return subprocess.CompletedProcess(cmd, 0, "Stopped.", "")
+
+    ev = ColabRemoteEvaluator(BENCH, budget_usd=1.0, cmd_runner=always_fail, max_retries=2,
+                              sleep_fn=lambda _: None)
+    with pytest.raises(ColabExecutionError):
+        ev.public_eval_fn(BENCH)
+    assert ev.remote_calls == 3 and len(ev.error_log) == 3 and ev.spent_usd == 0.0

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -18,6 +19,7 @@ from auto_frontier.runners.colab_runner import (
     RESULT_PREFIX,
     ColabExecutionError,
     ColabRunner,
+    ColabUnavailableError,
     CommandRunner,
 )
 
@@ -72,6 +74,9 @@ class ColabRemoteEvaluator:
         config_path: Path | str | None = None,
         cmd_runner: CommandRunner | None = None,
         runner_factory: Callable[..., ColabRunner] = ColabRunner,
+        max_retries: int = 2,
+        retry_backoff_sec: float = 5.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.evaluator_src = (Path(benchmark_dir) / "evaluator.py").read_text(encoding="utf-8")
         self.budget_usd = budget_usd
@@ -81,6 +86,11 @@ class ColabRemoteEvaluator:
         self.config_path = config_path
         self.cmd_runner = cmd_runner
         self.runner_factory = runner_factory
+        self.max_retries = max_retries
+        self.retry_backoff_sec = retry_backoff_sec
+        self.sleep_fn = sleep_fn
+        self.retries_used = 0
+        self.error_log: list[str] = []
         self.spent_usd = 0.0
         self.remote_calls = 0
         self.last_gpu: str | None = None
@@ -96,20 +106,32 @@ class ColabRemoteEvaluator:
         if key in self._cache:
             return self._cache[key]
 
-        # Raises BudgetDeniedError before any allocation if the round is unaffordable.
-        runner = self.runner_factory(
-            estimated_cost_usd=self.cost_per_round_usd,
-            remaining_budget_usd=self.remaining_usd,
-            accelerator=self.accelerator,
-            session_name=f"{self.session_prefix}-{self.remote_calls + 1:03d}",
-            config_path=self.config_path,
-            cmd_runner=self.cmd_runner,
-        )
-        self.remote_calls += 1
-        with runner as active:
-            res: dict[str, Any] = active.run_single_round(
-                {}, custom_code=build_remote_eval_script(self.evaluator_src, solver_src)
+        script = build_remote_eval_script(self.evaluator_src, solver_src)
+        res: dict[str, Any] | None = None
+        for attempt in range(self.max_retries + 1):
+            # Raises BudgetDeniedError before any allocation if the round is unaffordable.
+            runner = self.runner_factory(
+                estimated_cost_usd=self.cost_per_round_usd,
+                remaining_budget_usd=self.remaining_usd,
+                accelerator=self.accelerator,
+                session_name=f"{self.session_prefix}-{self.remote_calls + 1:03d}",
+                config_path=self.config_path,
+                cmd_runner=self.cmd_runner,
             )
+            self.remote_calls += 1
+            try:
+                with runner as active:
+                    res = active.run_single_round({}, custom_code=script)
+                break
+            except ColabUnavailableError:
+                raise  # allocation refusal: retrying will not help, let the harness stop
+            except ColabExecutionError as exc:
+                self.error_log.append(str(exc)[:600])
+                if attempt >= self.max_retries:
+                    raise
+                self.retries_used += 1
+                self.sleep_fn(self.retry_backoff_sec * (2**attempt))
+        assert res is not None
         # Only charge rounds where a runtime actually executed (allocation refusals are free).
         self.spent_usd += self.cost_per_round_usd
         if res.get("status") != "ok" or "public" not in res:

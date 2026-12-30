@@ -270,6 +270,8 @@ def run_experiment(
             "spent_usd": round(remote_eval.spent_usd, 4),
             "budget_usd": colab_budget,
             "last_gpu_seen": remote_eval.last_gpu,
+            "retries_used": remote_eval.retries_used,
+            "transient_errors": remote_eval.error_log,
         },
         "trace_jsonl": str(memory.jsonl_path),
         "trace_sqlite": str(memory.sqlite_path),
