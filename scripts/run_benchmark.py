@@ -137,6 +137,10 @@ BENCHMARKS: dict[str, dict[str, float]] = {
 }
 
 
+BACKEND_ALIASES = {"colab-session": "colab", "colab-session-sim": "colab-sim"}
+EVAL_BACKENDS = ["local", "colab", "colab-sim", "colab-per-round", "colab-per-round-sim", *BACKEND_ALIASES]
+
+
 def run_experiment(
     mode: str,
     max_rounds: int = 5,
@@ -181,22 +185,24 @@ def run_experiment(
     ws_mgr = GitWorkspaceManager(sandbox_ws, "solver.py", enable_git_commits=True)
     remote_eval: ColabRemoteEvaluator | None = None
     pub_fn, priv_fn = evaluate_public, evaluate_private
-    if eval_backend in ("colab", "colab-sim"):
+    # `colab` = one reused runtime (default, recommended); `colab-per-round` = fresh VM per round.
+    eval_backend = BACKEND_ALIASES.get(eval_backend, eval_backend)
+    if eval_backend in ("colab-per-round", "colab-per-round-sim"):
         remote_eval = ColabRemoteEvaluator(
             benchmark_dir=bench_src,
             budget_usd=colab_budget,
             cost_per_round_usd=colab_cost_per_round,
             accelerator=colab_gpu,
-            cmd_runner=local_sim_cmd_runner if eval_backend == "colab-sim" else None,
+            cmd_runner=local_sim_cmd_runner if eval_backend == "colab-per-round-sim" else None,
         )
         pub_fn, priv_fn = remote_eval.public_eval_fn, remote_eval.private_eval_fn
-    elif eval_backend in ("colab-session", "colab-session-sim"):
+    elif eval_backend in ("colab", "colab-sim"):
         remote_eval = ColabSessionEvaluator(
             benchmark_dir=bench_src,
             budget_usd=colab_budget,
             cost_per_round_usd=colab_cost_per_round,
             accelerator=None if colab_gpu.lower() in ("none", "cpu") else colab_gpu,
-            cmd_runner=local_sim_cmd_runner if eval_backend == "colab-session-sim" else None,
+            cmd_runner=local_sim_cmd_runner if eval_backend == "colab-sim" else None,
         )
         remote_eval.start()
         pub_fn, priv_fn = remote_eval.public_eval_fn, remote_eval.private_eval_fn
@@ -312,8 +318,14 @@ def main() -> int:
     parser.add_argument("--model", default="gemini-3.1-flash-lite")
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--eval-backend", choices=["local", "colab", "colab-sim", "colab-session", "colab-session-sim"], default="local",
-                        help="Per-round scoring: local CPU; colab = new VM per round; colab-session = one reused runtime (use --colab-gpu none for CPU); *-sim = local simulation.")
+    parser.add_argument(
+        "--eval-backend",
+        choices=EVAL_BACKENDS,
+        default="local",
+        help="Per-round scoring: local CPU; colab = one reused Colab runtime (recommended, "
+        "--colab-gpu none for CPU-only); colab-per-round = fresh VM every round; *-sim = local "
+        "simulation. colab-session is an alias of colab.",
+    )
     parser.add_argument("--colab-gpu", default="L4")
     parser.add_argument("--colab-cost-per-round", type=float, default=0.15)
     parser.add_argument("--colab-budget", type=float, default=2.00)

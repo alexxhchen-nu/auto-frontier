@@ -51,14 +51,14 @@ def test_remote_eval_denies_when_budget_exhausted(tmp_path: Path) -> None:
 
 def test_harness_with_colab_sim_backend_is_deterministic_and_matches_local() -> None:
     local = _run()
-    sim = _run("--eval-backend", "colab-sim")
+    sim = _run("--eval-backend", "colab-per-round-sim")
     assert [t["public_score"] for t in local["traces"]] == [t["public_score"] for t in sim["traces"]]
     assert sim["stop_reason"] == "verifier_passed"
     assert sim["colab"]["remote_calls"] == sim["rounds_executed"]
 
 
 def test_harness_stops_on_colab_budget() -> None:
-    rep = _run("--eval-backend", "colab-sim", "--colab-budget", "0.30", "--colab-cost-per-round", "0.15")
+    rep = _run("--eval-backend", "colab-per-round-sim", "--colab-budget", "0.30", "--colab-cost-per-round", "0.15")
     assert rep["stop_reason"] == "budget_exceeded"
     assert rep["colab"]["spent_usd"] <= 0.30
 
@@ -151,6 +151,13 @@ def test_session_backend_reuses_one_runtime_and_always_stops() -> None:
 
 def test_session_backend_matches_local_end_to_end() -> None:
     local = _run()
-    sess = _run("--eval-backend", "colab-session-sim", "--colab-gpu", "none")
+    sess = _run("--eval-backend", "colab-sim", "--colab-gpu", "none")
     assert [t["public_score"] for t in local["traces"]] == [t["public_score"] for t in sess["traces"]]
     assert sess["stop_reason"] == "verifier_passed"
+
+
+def test_default_colab_backend_is_session_and_stops_on_budget() -> None:
+    rep = _run("--eval-backend", "colab-sim", "--colab-budget", "0.30", "--colab-cost-per-round", "0.15")
+    assert rep["eval_backend"] == "colab-sim"
+    assert rep["stop_reason"] == "budget_exceeded"
+    assert rep["colab"]["spent_usd"] <= 0.30

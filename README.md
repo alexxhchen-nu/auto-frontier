@@ -106,14 +106,14 @@ mise x -- python scripts/run_benchmark.py --mode param-search --max-rounds 60 --
 # 1d. 更难的基准：分段常数 + 跳变（需要发现保边滤波）· Harder benchmark: piecewise steps (needs edge-preserving filters)
 mise x -- python scripts/run_benchmark.py --benchmark step_recovery --mode param-search --max-rounds 60 --target-score 0.94
 
-# 1c. 每轮评测放到隔离的 Colab L4 会话（colab-sim 为本地模拟，0 成本）
-#     Per-round scoring on an isolated Colab L4 session (colab-sim = local simulation, 0 cost)
+# 1c. 每轮评测放到 Colab：整次运行复用一个会话（默认；colab-sim 为本地模拟，0 成本；--colab-gpu none 为纯 CPU）
+#     Per-round scoring on Colab, ONE reused runtime (default; colab-sim = local simulation; --colab-gpu none = CPU-only)
 mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab-sim
-mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab --colab-gpu L4 --colab-cost-per-round 0.15 --colab-budget 2.00
+mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab --colab-gpu T4 --colab-cost-per-round 0.05 --colab-budget 1.00
+mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab --colab-gpu none --colab-cost-per-round 0.01 --colab-budget 0.20
 
-# 1e. 整次运行复用一个 Colab 会话（推荐；--colab-gpu none 为纯 CPU 运行时）
-#     Reuse ONE Colab runtime for the whole run (recommended; --colab-gpu none = CPU runtime)
-mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab-session --colab-gpu T4 --colab-cost-per-round 0.05 --colab-budget 1.00
+# 1c-legacy. 每轮新开一个 Colab VM（较慢，易出现临时失败）· Fresh VM per round (slower, more transient failures)
+mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab-per-round --colab-gpu T4
 
 # 2. 在线自主科研循环（读取 GEMINI_API_KEY 或同步的 secrets.toml）
 #    Live autonomous research loop (reads GEMINI_API_KEY or synced secrets.toml)
