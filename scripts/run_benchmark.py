@@ -9,6 +9,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import shutil
 import sqlite3
@@ -154,6 +155,7 @@ def run_experiment(
     colab_cost_per_round: float = 0.15,
     colab_budget: float = 2.00,
     benchmark: str = "spectral_denoise",
+    strategy: str = "hybrid",
 ) -> dict[str, Any]:
     if benchmark not in BENCHMARKS:
         raise ValueError(f"Unknown benchmark: {benchmark}")
@@ -236,7 +238,7 @@ def run_experiment(
     if mode == "dry-heuristic":
         proposer = _make_heuristic_proposer(ws_mgr)
     elif mode == "param-search":
-        proposer = ParametricProposer(ws_mgr, seed=seed)
+        proposer = ParametricProposer(ws_mgr, seed=seed, strategy=strategy)
     elif mode == "gemini":
         from auto_frontier.proposer import GeminiProposer
 
@@ -253,7 +255,7 @@ def run_experiment(
     final_pub = evaluate_public(sandbox_ws)
     final_priv = evaluate_private(sandbox_ws)
 
-    with sqlite3.connect(memory.sqlite_path) as conn:
+    with contextlib.closing(sqlite3.connect(memory.sqlite_path)) as conn:
         rows = conn.execute(
             "SELECT round_idx, node_id, git_sha, public_score, regression_passed, cost_usd, hypothesis, feedback_summary "
             "FROM experiment_traces ORDER BY round_idx ASC"
@@ -286,6 +288,7 @@ def run_experiment(
         "public_private_gap": round(final_pub - final_priv, 4),
         "total_spent_usd": round(harness.spent_usd, 6),
         "eval_backend": eval_backend,
+        "strategy": strategy if mode == "param-search" else None,
         "colab": None
         if remote_eval is None
         else {
@@ -318,6 +321,8 @@ def main() -> int:
     parser.add_argument("--model", default="gemini-3.1-flash-lite")
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--strategy", choices=["hybrid", "ucb", "greedy", "random"], default="hybrid",
+                        help="param-search parent policy (hybrid = 70%% incumbent hill-climb + 30%% UCB1).")
     parser.add_argument(
         "--eval-backend",
         choices=EVAL_BACKENDS,
@@ -344,6 +349,7 @@ def main() -> int:
         colab_cost_per_round=args.colab_cost_per_round,
         colab_budget=args.colab_budget,
         benchmark=args.benchmark,
+        strategy=args.strategy,
     )
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0

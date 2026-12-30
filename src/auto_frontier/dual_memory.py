@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import subprocess
@@ -28,7 +29,7 @@ class DualMemory:
         self._init_sqlite()
 
     def _init_sqlite(self) -> None:
-        with sqlite3.connect(self.sqlite_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.sqlite_path)) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS experiment_traces (
@@ -86,7 +87,7 @@ class DualMemory:
         with self.jsonl_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
-        with sqlite3.connect(self.sqlite_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.sqlite_path)) as conn, conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO experiment_traces VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

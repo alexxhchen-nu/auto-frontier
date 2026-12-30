@@ -197,6 +197,9 @@ def params_to_tokens(params: dict[str, Any]) -> set[str]:
     return {f"{k}={v}" for k, v in params.items() if not k.startswith(inactive)}
 
 
+STRATEGIES = ("hybrid", "ucb", "greedy", "random")
+
+
 class ParametricProposer:
     """Mutation-based proposer: perturbs 1-2 parameters of the parent node's config."""
 
@@ -207,16 +210,31 @@ class ParametricProposer:
         initial_params: dict[str, Any] | None = None,
         max_mutations: int = 2,
         exploit_prob: float = 0.7,
+        strategy: str = "hybrid",
     ) -> None:
         self.workspace = workspace
         self.rng = random.Random(seed)
         self.max_mutations = max_mutations
-        self.exploit_prob = exploit_prob
+        if strategy not in STRATEGIES:
+            raise ValueError(f"Unknown strategy {strategy!r}; choose from {sorted(STRATEGIES)}")
+        self.strategy = strategy
+        # hybrid = 70% hill-climb from incumbent / 30% UCB1 parent; ucb = always UCB1 parent;
+        # greedy = always incumbent; random = independent uniform sample (no search memory).
+        self.exploit_prob = {"hybrid": exploit_prob, "ucb": 0.0, "greedy": 1.0, "random": 0.0}[strategy]
         self.node_params: dict[str, dict[str, Any]] = {
             "root": dict(initial_params or DEFAULT_PARAMS)
         }
         self._seen: set[tuple] = set()
         self._seq = 0
+
+    def _random_params(self) -> dict[str, Any]:
+        for _ in range(50):
+            cand = {k: self.rng.choice(v) for k, v in PARAM_SPACE.items()}
+            sig = tuple(sorted(cand.items()))
+            if sig not in self._seen:
+                self._seen.add(sig)
+                return cand
+        return cand
 
     def _mutate(self, base: dict[str, Any]) -> dict[str, Any]:
         for _ in range(50):
@@ -245,6 +263,18 @@ class ParametricProposer:
     def __call__(self, context_window: list[dict[str, Any]], parent_node: str) -> CandidatePatch:
         self._seq += 1
         node_id = f"param_{self._seq:03d}"
+        if self.strategy == "random":
+            params = self._random_params()
+            self.node_params[node_id] = params
+            diff = self.workspace.register_candidate_source(render_solver(params))
+            return CandidatePatch(
+                node_id=node_id,
+                parent_id=parent_node,
+                hypothesis=f"Random sample {params}",
+                unified_diff=diff,
+                embedding_or_tokens=params_to_tokens(params),
+                cost_usd=0.0,
+            )
         base = self.node_params.get(parent_node, self.node_params["root"])
         accepted = self._accepted_params()
         if accepted is not None and self.rng.random() < self.exploit_prob:

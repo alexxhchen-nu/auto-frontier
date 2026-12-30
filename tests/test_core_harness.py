@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import subprocess
@@ -77,7 +78,7 @@ def test_dual_memory_window_eviction_and_sqlite_persistence(tmp_path: Path) -> N
     assert len(ctx) == 2
     assert [c["round"] for c in ctx] == [2, 3]
 
-    with sqlite3.connect(mem.sqlite_path) as conn:
+    with contextlib.closing(sqlite3.connect(mem.sqlite_path)) as conn:
         count = conn.execute("SELECT COUNT(*) FROM experiment_traces").fetchone()[0]
     assert count == 4
 
@@ -228,3 +229,21 @@ def test_step_recovery_search_discovers_edge_preserving_filter() -> None:
     assert report["stop_reason"] == "verifier_passed"
     assert report["final_public_score"] >= 0.94
     assert report["public_private_gap"] <= 0.08
+
+
+def test_strategy_options_behave_as_documented(tmp_path: Path) -> None:
+    import pytest as _pytest
+
+    from auto_frontier.param_proposer import DEFAULT_PARAMS, ParametricProposer, render_solver
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "solver.py").write_text(render_solver(DEFAULT_PARAMS), encoding="utf-8")
+    mgr = GitWorkspaceManager(ws, "solver.py")
+    with _pytest.raises(ValueError):
+        ParametricProposer(mgr, strategy="nope")
+    assert ParametricProposer(mgr, strategy="ucb").exploit_prob == 0.0
+    assert ParametricProposer(mgr, strategy="greedy").exploit_prob == 1.0
+    rnd = ParametricProposer(mgr, strategy="random", seed=1)
+    a, b = rnd([], "root"), rnd([], "root")
+    assert a.hypothesis.startswith("Random sample") and a.unified_diff != b.unified_diff
