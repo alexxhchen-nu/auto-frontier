@@ -128,3 +128,29 @@ def test_retries_exhausted_raises() -> None:
     with pytest.raises(ColabExecutionError):
         ev.public_eval_fn(BENCH)
     assert ev.remote_calls == 3 and len(ev.error_log) == 3 and ev.spent_usd == 0.0
+
+
+def test_session_backend_reuses_one_runtime_and_always_stops() -> None:
+    from auto_frontier.runners.colab_eval import ColabSessionEvaluator
+
+    calls: list[list[str]] = []
+
+    def rec(cmd: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return local_sim_cmd_runner(cmd, timeout_sec)
+
+    with ColabSessionEvaluator(BENCH, budget_usd=1.0, cost_per_round_usd=0.05, accelerator="T4",
+                               cmd_runner=rec) as ev:
+        pub = ev.public_eval_fn(BENCH)
+        ev.private_eval_fn(BENCH)
+    verbs = [c[1] for c in calls]
+    assert verbs.count("new") == 1 and verbs.count("exec") == 1 and verbs[-1] == "stop"
+    assert ["--gpu", "T4"] == calls[0][-2:]
+    assert ev.closed and pub > 0 and ev.spent_usd == pytest.approx(0.05)
+
+
+def test_session_backend_matches_local_end_to_end() -> None:
+    local = _run()
+    sess = _run("--eval-backend", "colab-session-sim", "--colab-gpu", "none")
+    assert [t["public_score"] for t in local["traces"]] == [t["public_score"] for t in sess["traces"]]
+    assert sess["stop_reason"] == "verifier_passed"

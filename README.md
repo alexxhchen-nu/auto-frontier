@@ -111,6 +111,10 @@ mise x -- python scripts/run_benchmark.py --benchmark step_recovery --mode param
 mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab-sim
 mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab --colab-gpu L4 --colab-cost-per-round 0.15 --colab-budget 2.00
 
+# 1e. 整次运行复用一个 Colab 会话（推荐；--colab-gpu none 为纯 CPU 运行时）
+#     Reuse ONE Colab runtime for the whole run (recommended; --colab-gpu none = CPU runtime)
+mise x -- python scripts/run_benchmark.py --mode param-search --eval-backend colab-session --colab-gpu T4 --colab-cost-per-round 0.05 --colab-budget 1.00
+
 # 2. 在线自主科研循环（读取 GEMINI_API_KEY 或同步的 secrets.toml）
 #    Live autonomous research loop (reads GEMINI_API_KEY or synced secrets.toml)
 mise x -- python scripts/run_benchmark.py --mode gemini --max-rounds 5 --target-score 0.88

@@ -28,7 +28,11 @@ from auto_frontier.dual_memory import DualMemory
 from auto_frontier.git_workspace import GitWorkspaceManager
 from auto_frontier.meta_harness import HarnessConfig, MetaHarness
 from auto_frontier.param_proposer import ParametricProposer
-from auto_frontier.runners.colab_eval import ColabRemoteEvaluator, local_sim_cmd_runner
+from auto_frontier.runners.colab_eval import (
+    ColabRemoteEvaluator,
+    ColabSessionEvaluator,
+    local_sim_cmd_runner,
+)
 from auto_frontier.search_controller import SearchController
 
 
@@ -186,6 +190,16 @@ def run_experiment(
             cmd_runner=local_sim_cmd_runner if eval_backend == "colab-sim" else None,
         )
         pub_fn, priv_fn = remote_eval.public_eval_fn, remote_eval.private_eval_fn
+    elif eval_backend in ("colab-session", "colab-session-sim"):
+        remote_eval = ColabSessionEvaluator(
+            benchmark_dir=bench_src,
+            budget_usd=colab_budget,
+            cost_per_round_usd=colab_cost_per_round,
+            accelerator=None if colab_gpu.lower() in ("none", "cpu") else colab_gpu,
+            cmd_runner=local_sim_cmd_runner if eval_backend == "colab-session-sim" else None,
+        )
+        remote_eval.start()
+        pub_fn, priv_fn = remote_eval.public_eval_fn, remote_eval.private_eval_fn
     elif eval_backend != "local":
         raise ValueError(f"Unsupported eval backend: {eval_backend}")
 
@@ -225,7 +239,11 @@ def run_experiment(
     else:
         raise ValueError(f"Unsupported mode: {mode}")
 
-    stop_reason = harness.run(proposer)
+    try:
+        stop_reason = harness.run(proposer)
+    finally:
+        if isinstance(remote_eval, ColabSessionEvaluator):
+            remote_eval.close()
     final_pub = evaluate_public(sandbox_ws)
     final_priv = evaluate_private(sandbox_ws)
 
@@ -294,8 +312,8 @@ def main() -> int:
     parser.add_argument("--model", default="gemini-3.1-flash-lite")
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--eval-backend", choices=["local", "colab", "colab-sim"], default="local",
-                        help="Where per-round scoring runs: local CPU, live Colab GPU, or local Colab simulation.")
+    parser.add_argument("--eval-backend", choices=["local", "colab", "colab-sim", "colab-session", "colab-session-sim"], default="local",
+                        help="Per-round scoring: local CPU; colab = new VM per round; colab-session = one reused runtime (use --colab-gpu none for CPU); *-sim = local simulation.")
     parser.add_argument("--colab-gpu", default="L4")
     parser.add_argument("--colab-cost-per-round", type=float, default=0.15)
     parser.add_argument("--colab-budget", type=float, default=2.00)
